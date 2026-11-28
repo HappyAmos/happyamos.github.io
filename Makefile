@@ -28,6 +28,8 @@ hygiene:
 build:
 	@echo "==> Building Jekyll site..."
 	bundle exec jekyll build --strict_front_matter
+	@test -s _site/index.html || { echo "ERROR: _site/index.html is missing or empty" >&2; exit 1; }
+	@grep -q "<html" _site/index.html || { echo "ERROR: _site/index.html did not render a full HTML layout" >&2; exit 1; }
 
 audit:
 	@echo "==> Running Ruby dependency security audit..."
