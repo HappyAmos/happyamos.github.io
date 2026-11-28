@@ -1,0 +1,190 @@
+name: Weekly Release
+
+on:
+  schedule:
+    - cron: "0 23 * * 5"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump type"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+      force:
+        description: "Create a release PR even if no feat/fix/perf/refactor commits are detected"
+        required: false
+        default: false
+        type: boolean
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare-release-pr:
+    name: Prepare Release PR
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Check for releasable commits and open/update Release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP_INPUT: ${{ inputs.bump || 'patch' }}
+          FORCE_INPUT: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+
+          LATEST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo "")
+          if [ -n "$LATEST_TAG" ]; then
+            RANGE="${LATEST_TAG}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          COMMITS=$(git log "$RANGE" --pretty=format:"%s" || true)
+          RELEASABLE=$(echo "$COMMITS" | grep -E '^(feat|fix|perf|refactor)(\(.+\))?(!)?:' || true)
+
+          if [ -z "$RELEASABLE" ] && [ "$FORCE_INPUT" != "true" ]; then
+            echo "No releasable commits since ${LATEST_TAG:-beginning}; skipping."
+            exit 0
+          fi
+
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_VERSION="0.1.0"
+          else
+            VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+            if [ "$BUMP_INPUT" = "minor" ] || echo "$RELEASABLE" | grep -qE '^feat(\(.+\))?:'; then
+              MINOR=$((MINOR + 1))
+              PATCH=0
+            else
+              PATCH=$((PATCH + 1))
+            fi
+            NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          fi
+
+          NEXT_TAG="v${NEXT_VERSION}"
+          RELEASE_BRANCH="release/${NEXT_TAG}"
+          RELEASE_DATE=$(date -u +%Y-%m-%d)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$RELEASE_BRANCH"
+
+          if grep -q "## \[Unreleased\]" CHANGELOG.md && ! grep -q "## \[${NEXT_VERSION}\]" CHANGELOG.md; then
+            ruby -e '
+              content = File.read("CHANGELOG.md")
+              updated = content.sub("## [Unreleased]", "## [Unreleased]\n\n## [#{ARGV[0]}] - #{ARGV[1]}")
+              File.write("CHANGELOG.md", updated)
+            ' "$NEXT_VERSION" "$RELEASE_DATE"
+          fi
+
+          if ! git diff --quiet CHANGELOG.md; then
+            git add CHANGELOG.md
+            git commit -m "chore(release): prepare ${NEXT_TAG}"
+          fi
+
+          git push --force-with-lease origin "$RELEASE_BRANCH"
+
+          EXISTING_PR=$(gh pr list --base main --head "$RELEASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create \
+              --base main \
+              --head "$RELEASE_BRANCH" \
+              --title "chore(release): prepare ${NEXT_TAG}" \
+              --body "Automated release PR for \`${NEXT_TAG}\` from \`dev\` to \`main\`."
+          else
+            echo "Updated existing release PR #${EXISTING_PR}"
+          fi
+
+  create-tag:
+    name: Tag Release on Main
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'release/v')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Create and push annotated tag
+        id: tag
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          TAG="${HEAD_REF#release/}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid release branch tag '$TAG'" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  publish-release:
+    name: Publish Release
+    needs: create-tag
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.create-tag.outputs.tag }}
+    secrets: inherit
+
+  sync-dev:
+    name: Sync Release Back to Dev
+    needs: publish-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Open sync PR from main to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.create-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch origin dev
+          if git merge-base --is-ancestor origin/main origin/dev; then
+            echo "dev already contains main; nothing to sync."
+            exit 0
+          fi
+          SYNC_BRANCH="chore/sync-${TAG}-to-dev"
+          git checkout -B "$SYNC_BRANCH" origin/main
+          git push --force-with-lease origin "$SYNC_BRANCH"
+          EXISTING_PR=$(gh pr list --base dev --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$EXISTING_PR" ]; then
+            gh pr create \
+              --base dev \
+              --head "$SYNC_BRANCH" \
+              --title "chore(release): sync ${TAG} to dev" \
+              --body "Sync release commit \`${TAG}\` from \`main\` back into \`dev\`."
+          fi
