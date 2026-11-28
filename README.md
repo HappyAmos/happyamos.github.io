@@ -1,2 +1,0 @@
-# happyamos.github.io
-HappyAmos
