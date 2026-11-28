@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Removed duplicate root `index.html` that conflicted with `index.markdown` and produced an empty homepage.
+- Updated `index.markdown`, `about.markdown`, and `404.html` layouts to `default` for compatibility with `pages-themes/hacker`.
+- Replaced default Jekyll placeholder metadata in `_config.yml` and added starter homepage and about content.
+
 ### Added
 
 - Initial Jekyll site scaffold (`_config.yml`, `Gemfile`, `index.html`, `index.markdown`, `about.markdown`, `404.html`, `_posts/`).
