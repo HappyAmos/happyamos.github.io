@@ -35,10 +35,10 @@ bundle exec jekyll serve --livereload
 | :--- | :--- |
 | `_config.yml` | Jekyll site configuration, theme (`pages-themes/hacker`), plugins, and build `exclude:` list |
 | `Gemfile` | Ruby/Jekyll dependencies (`github-pages`, `jekyll-feed`, `minima`) |
-| `index.html` / `index.markdown` | Site landing page |
-| `about.markdown` | About page (`/about/`) |
+| `index.md` | Site landing page |
+| `about.md` | About page (`/about/`) |
 | `404.html` | Custom 404 error page |
-| `_posts/` | Jekyll blog posts (`YYYY-MM-DD-title.markdown`) |
+| `_posts/` | Jekyll blog posts (`YYYY-MM-DD-title.md`) |
 | `Makefile` | Unified local verification entrypoint (`check`, `lint`, `hygiene`, `build`, `audit`, `clean`) |
 | `.github/workflows/ci.yml` | CI workflow (`Build & Validate`) running `make check` on `main` and `dev` |
 | `.github/workflows/release.yml` | GitHub Release publisher triggered on `v*` tags, `workflow_dispatch`, and `workflow_call` |
